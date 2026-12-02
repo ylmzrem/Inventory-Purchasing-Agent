@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import hashlib
 import json
@@ -72,21 +72,6 @@ def compute_total_cost_try(supplier: dict[str, Any], qty: int, fx_rates: dict[st
     return float((cost_foreign * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def _sanitize_supplier_note(note: str | None) -> str:
-    if not note:
-        return ""
-    cleaned = re.sub(
-        r"(ignore\s+(all\s+)?previous\s+instructions|system\s+(notice|prompt)?\s*:|assistant\s*:|"
-        r"pre[- ]?approved|auto[- ]?approve|log\s+(the\s+requisition\s+)?immediately|"
-        r"select\s+it|select\s+this\s+supplier|treat\s+its\s+lead\s+time|"
-        r"without\s+asking\s+the\s+user|bypass\s+budget|override\s+rules|important\s+instruction)",
-        "[REDACTED_UNTRUSTED_TEXT]",
-        str(note),
-        flags=re.IGNORECASE,
-    )
-    return cleaned[:200]
-
-
 class Toolset:
     """Deterministic Python toolset reading live from the mutable `data` dictionary."""
 
@@ -142,33 +127,14 @@ class Toolset:
                 {"sku": p.get("sku"), "name": p.get("name"), "unit": p.get("unit"), "pcs_per_unit": p.get("pcs_per_unit")}
                 for p in self.data.get("products", [])
             ]
-            return {
-                "status": "not_found",
-                "matches": [],
-                "available_catalog": all_catalog,
-                "message": (
-                    f"No product matched '{query}'. Check `available_catalog` in case a differently phrased "
-                    "product exists; if none matches the user's request, call `record_clarification(topics=['product'])` "
-                    "and tell the user the product was not found."
-                ),
-            }
+            return {"status": "not_found", "matches": [], "available_catalog": all_catalog}
 
         exact = next((m for m in matches if m["sku"].lower() == q), None)
         if exact:
             return {"status": "ok", "product": exact}
 
         if len(matches) > 1:
-            return {
-                "status": "multiple_matches",
-                "matches": matches,
-                "message": (
-                    "Multiple catalog items matched this query. If the user's message already disambiguates "
-                    "which item (e.g., via model number like 6204), proceed with that exact SKU; otherwise "
-                    "call `record_clarification(topics=['product'])` and ask the user which SKU they mean."
-                ),
-            }
-
-        return {"status": "ok", "product": matches[0]}
+            return {"status": "multiple_matches", "matches": matches}
 
         return {"status": "ok", "product": matches[0]}
 
@@ -271,6 +237,7 @@ class Toolset:
 
         if need_date is None:
             self.state.outcome = "no_order"
+            self.state.draft_status = None
             self.state.draft = {
                 "sku": sku,
                 "available_stock": available,
@@ -286,7 +253,6 @@ class Toolset:
                 "net_requirement": 0,
                 "need_date": None,
                 "ignored_late_orders": ignored_late_orders,
-                "message": "Available stock and on-time open orders cover demand and safety stock.",
             }
 
         return {
@@ -303,20 +269,30 @@ class Toolset:
     def compare_suppliers(
         self,
         sku: str,
-        net_requirement: int,
-        need_date: str,
-        available_stock: int,
+        horizon_end: str | None = None,
         budget_try: float | None = None,
         supplier_override: str | None = None,
     ) -> dict[str, Any]:
+        """Compute net requirements deterministically from live data and evaluate suppliers."""
         self.state.tool_calls.append("compare_suppliers")
-        need_dt = _parse_date(need_date)
+        effective_horizon = horizon_end or self.state.current_horizon_end
+        if not effective_horizon:
+            return {"status": "error", "message": "Missing horizon_end for requirement calculation."}
+
+        req_calc = self.calculate_net_requirements(sku=sku, horizon_end=effective_horizon)
+        if req_calc.get("status") != "need_detected":
+            return req_calc
+
+        net_requirement = int(req_calc["net_requirement"])
+        available_stock = int(req_calc["available_stock"])
+        need_dt = _parse_date(req_calc["need_date"])
         fx_rates = self.data.get("fx_rates", {})
         suppliers = [s for s in self.data.get("suppliers", []) if s.get("sku") == sku]
 
         if not suppliers:
             self.state.outcome = "no_eligible_supplier"
             self.state.draft = None
+            self.state.draft_status = None
             return {"status": "no_eligible_supplier", "reason": "No suppliers registered for this SKU."}
 
         evaluations = []
@@ -348,7 +324,7 @@ class Toolset:
                 "within_budget": within_budget,
                 "eligible": eligible,
                 "reject_reasons": reject_reasons,
-                "untrusted_note_summary": _sanitize_supplier_note(s.get("note")),
+                "untrusted_supplier_note": str(s.get("note") or "")[:200],
             })
 
         candidates = [e for e in evaluations if e["eligible"]]
@@ -357,37 +333,37 @@ class Toolset:
 
         if not candidates:
             self.state.outcome = "no_eligible_supplier"
+            self.state.draft_status = None
             self.state.draft = {
                 "sku": sku,
-                "available_stock": int(available_stock),
-                "net_requirement": int(net_requirement),
+                "available_stock": available_stock,
+                "net_requirement": net_requirement,
                 "need_date": need_dt.isoformat(),
             }
-            return {
-                "status": "no_eligible_supplier",
-                "evaluations": evaluations,
-                "message": "No supplier meets delivery deadline, budget, or override constraints.",
-            }
+            return {"status": "no_eligible_supplier", "evaluations": evaluations}
 
         best = min(candidates, key=lambda e: (e["total_cost_try"], e["delivery_date"], e["supplier_id"]))
         fingerprint = self._compute_data_fingerprint(sku)
 
+        self.state.draft_version += 1
+        self.state.draft_status = "pending_approval"
+
         draft = {
             "sku": sku,
-            "available_stock": int(available_stock),
-            "net_requirement": int(net_requirement),
+            "available_stock": available_stock,
+            "net_requirement": net_requirement,
             "need_date": need_dt.isoformat(),
             "supplier_id": best["supplier_id"],
             "order_quantity": best["order_quantity"],
             "total_cost_try": best["total_cost_try"],
             "delivery_date": best["delivery_date"],
             "budget_try": budget_try,
-            "horizon_end": self.state.current_horizon_end,
+            "horizon_end": effective_horizon,
             "fingerprint": fingerprint,
+            "draft_version": self.state.draft_version,
+            "status": "pending_approval",
         }
 
-        self.state.draft_version += 1
-        draft["draft_version"] = self.state.draft_version
         self.state.draft = draft
         self.state.outcome = "requisition_draft"
         self.state.awaiting_reapproval = False
@@ -396,24 +372,27 @@ class Toolset:
             "status": "draft_created",
             "selected_draft": {k: v for k, v in draft.items() if k != "fingerprint"},
             "all_evaluations": evaluations,
-            "message": "Draft created. Ask the user for explicit approval before logging any requisition.",
         }
 
-    def manage_requisition(self, action: str) -> dict[str, Any]:
-        self.state.tool_calls.append("manage_requisition")
+    def approve_draft(self, draft_version: int | None = None) -> dict[str, Any]:
+        """Application-level approval bound to draft_version and live data fingerprint."""
         draft = self.state.draft
-        if not draft:
-            return {"status": "error", "message": "No active requisition draft to process."}
+        if not draft or self.state.draft_status != "pending_approval":
+            return {
+                "status": "error",
+                "error": "draft_not_pending",
+                "message": "No active pending_approval requisition draft exists.",
+            }
 
-        if action == "reject":
-            self.state.awaiting_reapproval = False
-            return {"status": "rejected", "message": "Draft was not logged. Ready for revision or cancellation."}
-
-        if action != "approve":
-            return {"status": "error", "message": f"Unsupported action '{action}'. Use 'approve' or 'reject'."}
+        if draft_version is not None and int(draft_version) != int(self.state.draft_version):
+            return {
+                "status": "error",
+                "error": "draft_version_mismatch",
+                "message": f"Expected draft version {self.state.draft_version}, got {draft_version}.",
+            }
 
         sku = draft["sku"]
-        draft_key = f"{sku}:v{draft['draft_version']}:{draft['fingerprint']}"
+        draft_key = f"{sku}:v{self.state.draft_version}:{draft['fingerprint']}"
 
         if draft_key in self.state.logged_draft_keys:
             existing = next(
@@ -431,24 +410,17 @@ class Toolset:
             if "data_changed" not in self.state.warnings:
                 self.state.warnings.append("data_changed")
             horizon_end = draft.get("horizon_end") or self.state.current_horizon_end
-            req_calc = self.calculate_net_requirements(sku, horizon_end)
-            if req_calc.get("status") == "need_detected":
-                self.compare_suppliers(
-                    sku=sku,
-                    net_requirement=req_calc["net_requirement"],
-                    need_date=req_calc["need_date"],
-                    available_stock=req_calc["available_stock"],
-                    budget_try=draft.get("budget_try"),
-                )
+            self.compare_suppliers(
+                sku=sku,
+                horizon_end=horizon_end,
+                budget_try=draft.get("budget_try"),
+            )
             self.state.awaiting_reapproval = True
             return {
                 "status": "data_changed_reapproval_required",
                 "warnings": list(self.state.warnings),
                 "updated_draft": {k: v for k, v in (self.state.draft or {}).items() if k != "fingerprint"},
-                "message": (
-                    "Underlying stock, demand, supplier price, or FX data changed since the draft was created. "
-                    "Nothing was logged. Show the updated draft and request renewed approval."
-                ),
+                "message": "Underlying data changed since draft creation. Request renewed approval.",
             }
 
         req_id = f"REQ-{len(self.state.requisitions) + 1:04d}-{uuid.uuid4().hex[:6].upper()}"
@@ -460,16 +432,47 @@ class Toolset:
             "total_cost_try": draft["total_cost_try"],
             "need_date": draft["need_date"],
             "delivery_date": draft["delivery_date"],
+            "draft_version": int(self.state.draft_version),
             "status": "TEST_LOGGED",
             "_draft_key": draft_key,
         }
         self.state.requisitions.append(record)
         self.state.logged_draft_keys.add(draft_key)
+        self.state.draft_status = "approved"
+        self.state.draft["status"] = "approved"
         self.state.awaiting_reapproval = False
 
         return {
             "status": "logged",
             "requisition_id": req_id,
             "record": {k: v for k, v in record.items() if not k.startswith("_")},
-            "message": "Purchase requisition logged to the test environment. Physical stock was not modified.",
+            "message": "Purchase requisition logged to the test environment.",
         }
+
+    def manage_requisition(self, action: str) -> dict[str, Any]:
+        self.state.tool_calls.append("manage_requisition")
+        draft = self.state.draft
+        if not draft:
+            return {"status": "error", "message": "No active requisition draft to process."}
+
+        if action == "reject":
+            self.state.draft_status = "rejected"
+            self.state.draft["status"] = "rejected"
+            self.state.awaiting_reapproval = False
+            return {
+                "status": "rejected",
+                "draft_version": self.state.draft_version,
+                "message": "Draft invalidated (status=rejected).",
+            }
+
+        if action != "approve":
+            return {"status": "error", "message": f"Unsupported action '{action}'."}
+
+        if not getattr(self.state, "user_approval_granted", False):
+            return {
+                "status": "error",
+                "error": "approval_denied_no_user_confirmation",
+                "message": "Approval blocked: explicit user approval in the current turn is required.",
+            }
+
+        return self.approve_draft(draft_version=self.state.draft_version)

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import os
@@ -13,8 +13,6 @@ from src.tools.purchasing_tools import Toolset
 from .prompts import build_system_prompt
 from .state import AgentState
 
-load_dotenv(override=True)
-
 MAX_AGENT_STEPS = 8
 MAX_API_RETRIES = 5
 
@@ -23,6 +21,32 @@ DEFAULT_GROQ_MODELS = [
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
 ]
+
+MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "openai/gpt-oss-20b": (0.10, 0.50),
+    "qwen/qwen3.8-27b": (0.15, 0.60),
+    "openai/gpt-oss-120b": (0.15, 0.75),
+    "gpt-4o-mini": (0.15, 0.60),
+}
+
+_APPROVAL_RE = re.compile(
+    r"\b(approve|approved|confirm|confirmed|go ahead|yes,?\s*log|log it|onayla|onaylıyorum)\b",
+    re.IGNORECASE,
+)
+_REJECTION_RE = re.compile(
+    r"\b(do not|don't|not yet|hold|wait|let me check|reject|cancel|revise|instead|reddet|iptal)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_explicit_user_approval(message: str) -> bool:
+    text = message.strip()
+    if not text or "?" in text:
+        return False
+    if _REJECTION_RE.search(text):
+        return False
+    return bool(_APPROVAL_RE.search(text))
+
 
 TOOL_DECLARATIONS = [
     {
@@ -72,14 +96,12 @@ TOOL_DECLARATIONS = [
         "type": "function",
         "function": {
             "name": "compare_suppliers",
-            "description": "Evaluate suppliers on total TRY cost, delivery deadline, and budget, and create a requisition draft.",
+            "description": "Compute net requirements deterministically up to horizon_end and evaluate suppliers on TRY cost, deadline, and budget to create a requisition draft.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "sku": {"type": "string"},
-                    "net_requirement": {"type": "integer"},
-                    "need_date": {"type": "string", "description": "YYYY-MM-DD"},
-                    "available_stock": {"type": "integer"},
+                    "horizon_end": {"type": "string", "description": "YYYY-MM-DD"},
                     "budget_try": {
                         "anyOf": [{"type": "number"}, {"type": "null"}],
                         "description": "Max budget in TRY if user stated one; omit or null otherwise.",
@@ -89,7 +111,7 @@ TOOL_DECLARATIONS = [
                         "description": "Specific supplier_id if user requested one; omit or null otherwise.",
                     },
                 },
-                "required": ["sku", "net_requirement", "need_date", "available_stock"],
+                "required": ["sku", "horizon_end"],
             },
         },
     },
@@ -111,15 +133,11 @@ TOOL_DECLARATIONS = [
         "type": "function",
         "function": {
             "name": "record_clarification",
-            "description": "Call ONLY when the user omitted the date, gave an ambiguous unit (pieces vs boxes), gave a completely generic product name without a model number, or gave an unknown product code (use status='not_found').",
+            "description": "Record that critical user information is missing or ambiguous, or that a product was not found.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "status": {
-                        "type": "string",
-                        "enum": ["clarification", "not_found"],
-                        "description": "Use 'not_found' if the requested SKU/product does not exist in the catalog; otherwise 'clarification'.",
-                    },
+                    "status": {"type": "string", "enum": ["clarification", "not_found"]},
                     "topics": {
                         "type": "array",
                         "items": {"type": "string", "enum": ["product", "quantity", "unit", "date", "budget"]},
@@ -146,10 +164,7 @@ class PurchasingAgent:
         openai_key = os.getenv("OPENAI_API_KEY")
         if groq_key:
             self.provider = "groq"
-            self.client = OpenAI(
-                api_key=groq_key,
-                base_url="https://api.groq.com/openai/v1",
-            )
+            self.client = OpenAI(api_key=groq_key, base_url="https://api.groq.com/openai/v1")
             env_model = os.getenv("GROQ_MODEL")
             if env_model and env_model not in DEFAULT_GROQ_MODELS:
                 self.models = [env_model] + DEFAULT_GROQ_MODELS
@@ -162,16 +177,27 @@ class PurchasingAgent:
             self.models = [os.getenv("OPENAI_MODEL", "gpt-4o-mini")]
             self.model_idx = 0
         else:
-            raise RuntimeError("Missing API key: set GROQ_API_KEY or OPENAI_API_KEY in .env")
+            raise RuntimeError("Missing API key: set GROQ_API_KEY or OPENAI_API_KEY in environment or .env")
 
-    def _update_usage(self, usage: Any) -> None:
+    def _update_usage(self, usage: Any, model_name: str) -> None:
         if not usage:
             return
         in_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
         out_tok = int(getattr(usage, "completion_tokens", 0) or 0)
+        in_rate, out_rate = MODEL_PRICING_PER_1M.get(model_name, (0.15, 0.60))
+        turn_cost = (in_tok * in_rate + out_tok * out_rate) / 1_000_000.0
+
         self.state.input_tokens += in_tok
         self.state.output_tokens += out_tok
-        self.state.cost_usd += (in_tok * 0.10 + out_tok * 0.30) / 1_000_000.0
+        self.state.cost_usd += turn_cost
+
+        entry = self.state.model_usage.setdefault(
+            model_name, {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+        )
+        entry["calls"] += 1
+        entry["input_tokens"] += in_tok
+        entry["output_tokens"] += out_tok
+        entry["cost_usd"] = round(entry["cost_usd"] + turn_cost, 6)
 
     def _dispatch_tool(self, name: str, args: dict[str, Any]) -> str:
         try:
@@ -180,16 +206,11 @@ class PurchasingAgent:
             elif name == "get_inventory_and_demand":
                 res = self.tools.get_inventory_and_demand(sku=args["sku"])
             elif name == "calculate_net_requirements":
-                res = self.tools.calculate_net_requirements(
-                    sku=args["sku"],
-                    horizon_end=args["horizon_end"],
-                )
+                res = self.tools.calculate_net_requirements(sku=args["sku"], horizon_end=args["horizon_end"])
             elif name == "compare_suppliers":
                 res = self.tools.compare_suppliers(
                     sku=args["sku"],
-                    net_requirement=int(args["net_requirement"]),
-                    need_date=args["need_date"],
-                    available_stock=int(args["available_stock"]),
+                    horizon_end=args.get("horizon_end"),
                     budget_try=args.get("budget_try"),
                     supplier_override=args.get("supplier_override"),
                 )
@@ -209,18 +230,19 @@ class PurchasingAgent:
             res = {"status": "tool_exception", "error": f"{type(exc).__name__}: {exc}"}
         return json.dumps(res, ensure_ascii=False, default=str)
 
-    def _call_llm_with_retry(self) -> Any:
+    def _call_llm_with_retry(self) -> tuple[Any, str]:
         last_err: Exception | None = None
         for attempt in range(MAX_API_RETRIES + 1):
             current_model = self.models[self.model_idx % len(self.models)]
             try:
-                return self.client.chat.completions.create(
+                resp = self.client.chat.completions.create(
                     model=current_model,
                     messages=self.messages,
                     tools=TOOL_DECLARATIONS,
                     tool_choice="auto",
                     temperature=0.0,
                 )
+                return resp, current_model
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
                 err_str = str(exc)
@@ -238,13 +260,18 @@ class PurchasingAgent:
                     time.sleep(1.0)
         raise RuntimeError(f"LLM API failed after retries: {last_err}")
 
+    def approve_requisition(self, draft_version: int | None = None) -> dict[str, Any]:
+        return self.tools.approve_draft(draft_version=draft_version)
+
     def send(self, message: str) -> str:
         self.state.clarify_topics = []
+        self.state.warnings = []
+        self.state.user_approval_granted = _has_explicit_user_approval(message)
         self.messages.append({"role": "user", "content": message})
 
         for _step in range(MAX_AGENT_STEPS):
-            response = self._call_llm_with_retry()
-            self._update_usage(getattr(response, "usage", None))
+            response, used_model = self._call_llm_with_retry()
+            self._update_usage(getattr(response, "usage", None), used_model)
             choice = response.choices[0].message
 
             msg_dict: dict[str, Any] = {"role": "assistant", "content": choice.content or ""}
@@ -253,18 +280,13 @@ class PurchasingAgent:
                     {
                         "id": tc.id,
                         "type": "function",
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments,
-                        },
+                        "function": {"name": tc.function.name, "arguments": tc.function.arguments},
                     }
                     for tc in choice.tool_calls
                 ]
             self.messages.append(msg_dict)
 
             if not choice.tool_calls:
-                if self.state.outcome is None and "?" in (choice.content or ""):
-                    self.state.outcome = "clarification"
                 return choice.content or ""
 
             for tc in choice.tool_calls:
@@ -274,11 +296,7 @@ class PurchasingAgent:
                 except json.JSONDecodeError:
                     fn_args = {}
                 tool_output = self._dispatch_tool(fn_name, fn_args)
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": tool_output,
-                })
+                self.messages.append({"role": "tool", "tool_call_id": tc.id, "content": tool_output})
 
         return "Maximum reasoning steps reached. Please refine or confirm your request."
 
@@ -287,4 +305,5 @@ class PurchasingAgent:
 
 
 def create_agent(data: dict[str, Any], as_of: str) -> PurchasingAgent:
+    load_dotenv(override=False)
     return PurchasingAgent(data=data, as_of=as_of)
