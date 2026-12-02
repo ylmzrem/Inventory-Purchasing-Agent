@@ -1,3 +1,9 @@
+CREATE TABLE IF NOT EXISTS fx_rates (
+    currency TEXT PRIMARY KEY,
+    rate_to_try REAL NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS products (
     sku TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -47,7 +53,7 @@ CREATE TABLE IF NOT EXISTS supplier_products (
     supplier_id TEXT NOT NULL,
     sku TEXT NOT NULL,
     lead_time_days INTEGER NOT NULL,
-    lead_time_type TEXT NOT NULL DEFAULT 'calendar', -- 'business' veya 'calendar'
+    lead_time_type TEXT NOT NULL DEFAULT 'calendar',
     min_order_qty REAL NOT NULL DEFAULT 1,
     pack_multiple REAL NOT NULL DEFAULT 1,
     freight_fixed REAL NOT NULL DEFAULT 0,

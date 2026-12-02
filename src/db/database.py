@@ -26,10 +26,20 @@ def load_scenario_data(conn: sqlite3.Connection, scenario_data: dict) -> None:
     """Katalogdaki senaryo sözlüğünü SQLite tablolarına aktarır."""
     tables = [
         "purchase_requisitions", "price_tiers", "supplier_products",
-        "suppliers", "open_orders", "demand_forecast", "inventory", "products"
+        "suppliers", "open_orders", "demand_forecast", "inventory", "products", "fx_rates"
     ]
     for t in tables:
         conn.execute(f"DELETE FROM {t}")
+
+    as_of = scenario_data.get("as_of", "2026-11-23T09:00:00")
+    fx_rates = scenario_data.get("fx_rates") or {"TRY": 1.0}
+    if "TRY" not in fx_rates:
+        fx_rates = {"TRY": 1.0, **fx_rates}
+    for curr, rate in fx_rates.items():
+        conn.execute(
+            "INSERT INTO fx_rates VALUES (?, ?, ?)",
+            (curr, float(rate), as_of),
+        )
 
     for p in scenario_data.get("products", []):
         sku = p.get("sku") or p.get("product_id")
@@ -52,7 +62,7 @@ def load_scenario_data(conn: sqlite3.Connection, scenario_data: dict) -> None:
         sku = inv.get("sku") or inv.get("product_id")
         physical = inv["physical"] if "physical" in inv else inv["physical_stock"]
         allocated = inv.get("allocated", inv.get("allocated_stock", 0))
-        updated_at = inv.get("snapshot_at") or inv.get("updated_at") or inv.get("as_of") or "2026-11-23T09:00:00"
+        updated_at = inv.get("snapshot_at") or inv.get("updated_at") or as_of
         conn.execute(
             "INSERT INTO inventory VALUES (?, ?, ?, ?)",
             (sku, physical, allocated, updated_at),

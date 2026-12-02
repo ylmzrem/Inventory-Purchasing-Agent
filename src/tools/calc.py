@@ -5,8 +5,6 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-DEFAULT_FX_RATES = {"TRY": 1.0, "USD": 35.0, "EUR": 38.0}
-
 
 def _to_date(value: str | date) -> date:
     return value if isinstance(value, date) else date.fromisoformat(value[:10])
@@ -48,13 +46,18 @@ def get_unit_price(supplier: dict[str, Any], qty: int) -> float:
     return float(price)
 
 
-def compute_total_cost_try(supplier: dict[str, Any], qty: int, fx_rates: dict[str, float] | None = None) -> float:
-    rates = {**DEFAULT_FX_RATES, **(fx_rates or {})}
+def compute_total_cost_try(supplier: dict[str, Any], qty: int, fx_rates: dict[str, float]) -> float:
+    if not fx_rates:
+        raise ValueError("Kur tablosu (fx_rates) boş veya eksik.")
+    currency = supplier.get("currency")
+    if not currency or currency not in fx_rates:
+        raise ValueError(f"Kur tablosunda para birimi bulunamadı: {currency}")
+
     unit_p = get_unit_price(supplier, qty)
     freight_fixed = supplier.get("freight_fixed", supplier.get("freight_cost", 0))
     freight_per_unit = supplier.get("freight_per_unit", 0)
     cost = _dec(qty) * _dec(unit_p) + _dec(freight_fixed) + _dec(qty) * _dec(freight_per_unit)
-    rate = _dec(rates[supplier.get("currency", "TRY")])
+    rate = _dec(fx_rates[currency])
     return float((cost * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
@@ -126,9 +129,11 @@ def evaluate_suppliers(
     need_date: str | date,
     as_of: str | date,
     suppliers: list[dict[str, Any]],
-    fx_rates: dict[str, float] | None = None,
+    fx_rates: dict[str, float],
     budget_try: float | None = None,
 ) -> list[dict[str, Any]]:
+    if not fx_rates:
+        raise ValueError("Kur tablosu (fx_rates) zorunludur.")
     need_dt = _to_date(need_date)
     evaluations = []
 

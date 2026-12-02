@@ -3,17 +3,18 @@ from src.tools.erp_tools import (
     talep_getir,
     acik_siparisler,
     tedarikci_listesi,
+    kurlari_getir,
     satin_alma_taslagi_olustur,
-    satin_alma_talebi_kaydet,
 )
 
+# Modelin doğrudan çağırabileceği araçlar (kayıt aracı burada yer almaz)
 ERP_TOOLS_MAP = {
     "stok_sorgula": stok_sorgula,
     "talep_getir": talep_getir,
     "acik_siparisler": acik_siparisler,
     "tedarikci_listesi": tedarikci_listesi,
+    "kurlari_getir": kurlari_getir,
     "satin_alma_taslagi_olustur": satin_alma_taslagi_olustur,
-    "satin_alma_talebi_kaydet": satin_alma_talebi_kaydet,
 }
 
 ERP_TOOL_SCHEMAS = [
@@ -74,41 +75,31 @@ ERP_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
-            "name": "satin_alma_taslagi_olustur",
-            "description": "Kullanıcı onayına sunulmak üzere DRAFT durumunda satın alma talebi taslağı oluşturur.",
+            "name": "kurlari_getir",
+            "description": "Veritabanındaki güncel döviz kurlarını (TRY karşılıklarını) getirir.",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "sku": {"type": "string"},
-                    "supplier_id": {"type": "string"},
-                    "quantity": {"type": "number"},
-                    "total_cost": {"type": "number"},
-                    "currency": {"type": "string"},
-                    "start_date": {"type": "string"},
-                    "end_date": {"type": "string"},
-                    "required_date": {"type": "string"},
-                    "expected_delivery_date": {"type": "string"},
-                    "rationale": {"type": "string"}
-                },
-                "required": [
-                    "sku", "supplier_id", "quantity", "total_cost", "currency",
-                    "start_date", "end_date", "required_date", "expected_delivery_date", "rationale"
-                ]
+                "properties": {},
+                "required": []
             }
         }
     },
     {
         "type": "function",
         "function": {
-            "name": "satin_alma_talebi_kaydet",
-            "description": "Yalnızca uygulama arayüzünden doğrulanmış kullanıcı onay imzası (approval_token) sağlandığında taslağı SAVED olarak kaydeder.",
+            "name": "satin_alma_taslagi_olustur",
+            "description": "Hesaplama motorunu kullanarak miktar, maliyet ve teslim tarihlerini otomatik hesaplar ve kullanıcı onayına sunulmak üzere DRAFT satın alma talebi oluşturur.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "req_id": {"type": "string"},
-                    "approval_token": {"type": "string", "description": "Uygulama katmanından gelen kullanıcı onay imzası"}
+                    "sku": {"type": "string"},
+                    "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    "supplier_id": {"type": "string", "description": "İsteğe bağlı tercih edilen tedarikçi kodu"},
+                    "budget_try": {"type": "number", "description": "İsteğe bağlı TRY bütçe üst sınırı"},
+                    "rationale": {"type": "string", "description": "Seçim gerekçesi açıklaması"}
                 },
-                "required": ["req_id", "approval_token"]
+                "required": ["sku", "start_date", "end_date", "rationale"]
             }
         }
     }

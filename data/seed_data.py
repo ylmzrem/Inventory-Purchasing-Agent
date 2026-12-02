@@ -8,6 +8,8 @@ def seed_database(db_path=DEFAULT_DB_PATH):
     ts_stale = (base_date - timedelta(days=10)).strftime("%Y-%m-%dT09:00:00")
 
     sample_data = {
+        "as_of": ts_fresh,
+        "fx_rates": {"TRY": 1.0, "USD": 34.20, "EUR": 37.50},
         "products": [
             {"sku": "PRD-001", "name": "Çelik Rulman 6205", "unit": "adet", "pcs_per_unit": 1, "safety_stock": 50, "reorder_point": 80, "min_order_qty": 10, "pack_multiple": 5},
             {"sku": "PRD-002", "name": "Alüminyum Profil 40x40", "unit": "metre", "pcs_per_unit": 1, "safety_stock": 100, "reorder_point": 150, "min_order_qty": 100, "pack_multiple": 25},
