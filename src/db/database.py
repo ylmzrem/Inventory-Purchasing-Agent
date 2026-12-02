@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 DEFAULT_DB_PATH = Path("data/erp.db")
@@ -26,12 +27,15 @@ def load_scenario_data(conn: sqlite3.Connection, scenario_data: dict) -> None:
     """Katalogdaki senaryo sözlüğünü SQLite tablolarına aktarır."""
     tables = [
         "purchase_requisitions", "price_tiers", "supplier_products",
-        "suppliers", "open_orders", "demand_forecast", "inventory", "products", "fx_rates"
+        "suppliers", "open_orders", "demand_forecast", "inventory", "products",
+        "fx_rates", "system_meta"
     ]
     for t in tables:
         conn.execute(f"DELETE FROM {t}")
 
-    as_of = scenario_data.get("as_of", "2026-11-23T09:00:00")
+    as_of = str(scenario_data.get("as_of") or date.today().isoformat())[:10]
+    conn.execute("INSERT INTO system_meta VALUES ('as_of', ?)", (as_of,))
+
     fx_rates = scenario_data.get("fx_rates") or {"TRY": 1.0}
     if "TRY" not in fx_rates:
         fx_rates = {"TRY": 1.0, **fx_rates}

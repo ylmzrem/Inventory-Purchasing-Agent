@@ -7,7 +7,6 @@ from src.tools.erp_tools import (
     satin_alma_taslagi_olustur,
 )
 
-# Modelin doğrudan çağırabileceği araçlar (kayıt aracı burada yer almaz)
 ERP_TOOLS_MAP = {
     "stok_sorgula": stok_sorgula,
     "talep_getir": talep_getir,
@@ -36,15 +35,14 @@ ERP_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "talep_getir",
-            "description": "Belirli bir ürün için başlangıç ve bitiş tarihleri arasındaki tarihli talepleri getirir.",
+            "description": "Mevcut referans tarihinden belirtilen ufuk bitiş tarihine (end_date) kadar olan tarihli talepleri getirir.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "sku": {"type": "string"},
-                    "start_date": {"type": "string", "description": "YYYY-MM-DD"},
-                    "end_date": {"type": "string", "description": "YYYY-MM-DD"}
+                    "end_date": {"type": "string", "description": "YYYY-MM-DD formatında ufuk bitiş tarihi"}
                 },
-                "required": ["sku", "start_date", "end_date"]
+                "required": ["sku", "end_date"]
             }
         }
     },
@@ -88,18 +86,17 @@ ERP_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "satin_alma_taslagi_olustur",
-            "description": "Hesaplama motorunu kullanarak miktar, maliyet ve teslim tarihlerini otomatik hesaplar ve kullanıcı onayına sunulmak üzere DRAFT satın alma talebi oluşturur.",
+            "description": "Mevcut sistem tarihini baz alarak hesaplama motoruyla miktar, maliyet ve teslim tarihlerini otomatik hesaplar ve DRAFT satın alma talebi oluşturur.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "sku": {"type": "string"},
-                    "start_date": {"type": "string", "description": "YYYY-MM-DD"},
-                    "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    "end_date": {"type": "string", "description": "YYYY-MM-DD formatında planlama ufku sonu"},
                     "supplier_id": {"type": "string", "description": "İsteğe bağlı tercih edilen tedarikçi kodu"},
                     "budget_try": {"type": "number", "description": "İsteğe bağlı TRY bütçe üst sınırı"},
                     "rationale": {"type": "string", "description": "Seçim gerekçesi açıklaması"}
                 },
-                "required": ["sku", "start_date", "end_date", "rationale"]
+                "required": ["sku", "end_date", "rationale"]
             }
         }
     }

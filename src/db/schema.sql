@@ -1,3 +1,8 @@
+CREATE TABLE IF NOT EXISTS system_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS fx_rates (
     currency TEXT PRIMARY KEY,
     rate_to_try REAL NOT NULL,
@@ -37,7 +42,7 @@ CREATE TABLE IF NOT EXISTS open_orders (
     sku TEXT NOT NULL,
     quantity REAL NOT NULL,
     expected_date TEXT NOT NULL,
-    status TEXT NOT NULL, -- CONFIRMED, IN_TRANSIT, DELAYED
+    status TEXT NOT NULL,
     FOREIGN KEY (sku) REFERENCES products(sku)
 );
 
@@ -80,12 +85,12 @@ CREATE TABLE IF NOT EXISTS purchase_requisitions (
     quantity REAL NOT NULL,
     total_cost REAL NOT NULL,
     currency TEXT NOT NULL,
-    start_date TEXT NOT NULL,
+    as_of_date TEXT NOT NULL,
     end_date TEXT NOT NULL,
     required_date TEXT NOT NULL,
     expected_delivery_date TEXT NOT NULL,
     rationale TEXT NOT NULL,
-    status TEXT NOT NULL, -- DRAFT, SAVED, REJECTED
+    status TEXT NOT NULL,
     data_snapshot_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
