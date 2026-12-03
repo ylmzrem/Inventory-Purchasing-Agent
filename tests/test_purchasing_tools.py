@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from src.agent.orchestrator import _has_explicit_user_approval
 from src.agent.state import AgentState
 from src.tools.purchasing_tools import Toolset
 
@@ -52,6 +53,46 @@ def test_unconfirmed_approval_is_blocked() -> None:
     assert len(state.requisitions) == 0
 
 
+def test_same_turn_created_draft_cannot_be_approved() -> None:
+    state = AgentState(as_of="2026-12-01")
+    tools = Toolset(data=_sample_data(), as_of="2026-12-01", state=state)
+
+    state.approvable_version = None
+    state.user_approval_granted = True
+
+    draft_res = tools.compare_suppliers(sku="SKU-TEST", horizon_end="2026-12-15")
+    assert draft_res["status"] == "draft_created"
+    assert state.draft_version == 1
+
+    app = tools.manage_requisition(action="approve")
+    assert app["status"] == "error"
+    assert app["error"] == "draft_not_shown_in_prior_turn"
+    assert len(state.requisitions) == 0
+
+
+def test_reapproval_cannot_be_bypassed_in_same_turn() -> None:
+    data = deepcopy(_sample_data())
+    state = AgentState(as_of="2026-12-01")
+    tools = Toolset(data=data, as_of="2026-12-01", state=state)
+
+    tools.compare_suppliers(sku="SKU-TEST", horizon_end="2026-12-15")
+    assert state.draft_version == 1
+
+    state.approvable_version = 1
+    state.user_approval_granted = True
+    data["suppliers"][0]["unit_price"] = 12.0
+
+    first_app = tools.manage_requisition(action="approve")
+    assert first_app["status"] == "data_changed_reapproval_required"
+    assert state.draft_version == 2
+    assert len(state.requisitions) == 0
+
+    second_app = tools.manage_requisition(action="approve")
+    assert second_app["status"] == "error"
+    assert second_app["error"] == "draft_not_shown_in_prior_turn"
+    assert len(state.requisitions) == 0
+
+
 def test_rejected_draft_cannot_be_approved() -> None:
     state = AgentState(as_of="2026-12-01")
     tools = Toolset(data=_sample_data(), as_of="2026-12-01", state=state)
@@ -61,6 +102,7 @@ def test_rejected_draft_cannot_be_approved() -> None:
     assert rej["status"] == "rejected"
     assert state.draft_status == "rejected"
 
+    state.approvable_version = 1
     state.user_approval_granted = True
     app = tools.manage_requisition(action="approve")
     assert app["status"] == "error"
@@ -102,3 +144,11 @@ def test_price_change_requires_reapproval_and_version_check() -> None:
     logged = tools.approve_draft(draft_version=2)
     assert logged["status"] == "logged"
     assert len(state.requisitions) == 1
+
+
+def test_approval_phrase_detection() -> None:
+    assert _has_explicit_user_approval("Approved. Can you also show the PDF?") is True
+    assert _has_explicit_user_approval("Tamam, kaydet.") is True
+    assert _has_explicit_user_approval("Evet, uygundur.") is True
+    assert _has_explicit_user_approval("Yes, confirmed: the horizon is December 20.") is False
+    assert _has_explicit_user_approval("I confirm the budget is 20000 TRY") is False

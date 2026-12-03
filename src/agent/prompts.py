@@ -12,9 +12,9 @@ STRICT WORKFLOW:
 2. UNIT CHECK (STRICTLY FOR MULTI-PIECE CONTAINERS):
    - Trigger this step ONLY when ALL three conditions hold:
      (a) `pcs_per_unit` is an integer greater than 1,
-     (b) the user explicitly requested a numeric purchase quantity (e.g. "order 300 ..."), AND
+     (b) the user explicitly requested a numeric purchase quantity without specifying a planning horizon, AND
      (c) the user omitted the container unit word (box/pack/carton/pieces).
-   - If `pcs_per_unit` is null/None or the user is checking stock/demand for a horizon, NEVER ask about units—proceed directly to step 3.
+   - If `pcs_per_unit` is null/None OR the user provided a target date / planning horizon, NEVER ask about units—proceed directly to step 3.
 3. DATE CHECK:
    - If NO target date or planning horizon is given in the conversation, call `record_clarification(status="clarification", topics=["date"])` and ask for the horizon/need date. Stop immediately.
 4. CALCULATE & DRAFT (MANDATORY):

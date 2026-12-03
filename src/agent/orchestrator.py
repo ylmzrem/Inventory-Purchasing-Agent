@@ -22,6 +22,8 @@ DEFAULT_GROQ_MODELS = [
     "openai/gpt-oss-120b",
 ]
 
+# Reference pricing (USD per 1M input / output tokens) from Groq & OpenAI pricing pages (checked Dec 2026).
+# Models absent from this table are flagged with pricing_known=False instead of guessing a rate.
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "openai/gpt-oss-20b": (0.10, 0.50),
     "qwen/qwen3.8-27b": (0.15, 0.60),
@@ -30,7 +32,10 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 }
 
 _APPROVAL_RE = re.compile(
-    r"\b(approve|approved|confirm|confirmed|go ahead|yes,?\s*log|log it|onayla|onaylıyorum)\b",
+    r"\b("
+    r"approve|approved|go ahead|yes,?\s*log|log it|please log|proceed with (?:the )?(?:order|requisition)|"
+    r"onayla|onaylıyorum|tamam,?\s*kaydet|evet,?\s*uygundur"
+    r")\b",
     re.IGNORECASE,
 )
 _REJECTION_RE = re.compile(
@@ -41,11 +46,12 @@ _REJECTION_RE = re.compile(
 
 def _has_explicit_user_approval(message: str) -> bool:
     text = message.strip()
-    if not text or "?" in text:
+    if not text:
         return False
-    if _REJECTION_RE.search(text):
+    sentences = [s.strip() for s in re.split(r"[.!;\n]+", text) if s.strip()]
+    if any(_REJECTION_RE.search(s) for s in sentences):
         return False
-    return bool(_APPROVAL_RE.search(text))
+    return any(("?" not in s) and bool(_APPROVAL_RE.search(s)) for s in sentences)
 
 
 TOOL_DECLARATIONS = [
@@ -184,20 +190,30 @@ class PurchasingAgent:
             return
         in_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
         out_tok = int(getattr(usage, "completion_tokens", 0) or 0)
-        in_rate, out_rate = MODEL_PRICING_PER_1M.get(model_name, (0.15, 0.60))
-        turn_cost = (in_tok * in_rate + out_tok * out_rate) / 1_000_000.0
+        pricing = MODEL_PRICING_PER_1M.get(model_name)
+        pricing_known = pricing is not None
+        turn_cost = ((in_tok * pricing[0] + out_tok * pricing[1]) / 1_000_000.0) if pricing else 0.0
 
         self.state.input_tokens += in_tok
         self.state.output_tokens += out_tok
-        self.state.cost_usd += turn_cost
+        if pricing_known:
+            self.state.cost_usd += turn_cost
 
         entry = self.state.model_usage.setdefault(
-            model_name, {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+            model_name,
+            {
+                "calls": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cost_usd": 0.0 if pricing_known else None,
+                "pricing_known": pricing_known,
+            },
         )
         entry["calls"] += 1
         entry["input_tokens"] += in_tok
         entry["output_tokens"] += out_tok
-        entry["cost_usd"] = round(entry["cost_usd"] + turn_cost, 6)
+        if pricing_known and entry["cost_usd"] is not None:
+            entry["cost_usd"] = round(entry["cost_usd"] + turn_cost, 6)
 
     def _dispatch_tool(self, name: str, args: dict[str, Any]) -> str:
         try:
@@ -264,8 +280,15 @@ class PurchasingAgent:
         return self.tools.approve_draft(draft_version=draft_version)
 
     def send(self, message: str) -> str:
+        # Preserve `outcome` across turns intentionally: on an approval turn (`manage_requisition("approve")`),
+        # no new `compare_suppliers` call is made, so `outcome` must stay `"requisition_draft"`.
         self.state.clarify_topics = []
         self.state.warnings = []
+        # Record the draft version already visible to the user before this turn starts; any draft created
+        # or regenerated mid-turn cannot be approved until a subsequent user message.
+        self.state.approvable_version = (
+            self.state.draft_version if self.state.draft_status == "pending_approval" else None
+        )
         self.state.user_approval_granted = _has_explicit_user_approval(message)
         self.messages.append({"role": "user", "content": message})
 

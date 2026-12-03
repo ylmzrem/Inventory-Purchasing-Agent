@@ -475,4 +475,15 @@ class Toolset:
                 "message": "Approval blocked: explicit user approval in the current turn is required.",
             }
 
-        return self.approve_draft(draft_version=self.state.draft_version)
+        approvable_ver = getattr(self.state, "approvable_version", None)
+        if approvable_ver is None or int(self.state.draft_version) != int(approvable_ver):
+            return {
+                "status": "error",
+                "error": "draft_not_shown_in_prior_turn",
+                "message": (
+                    "Approval blocked: this draft version was created or updated in the current turn "
+                    "and has not yet been reviewed by the user."
+                ),
+            }
+
+        return self.approve_draft(draft_version=approvable_ver)

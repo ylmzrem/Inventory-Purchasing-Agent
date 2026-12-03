@@ -11,6 +11,7 @@ class AgentState:
     draft: dict[str, Any] | None = None
     draft_version: int = 0
     draft_status: str | None = None
+    approvable_version: int | None = None
     clarify_topics: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     requisitions: list[dict[str, Any]] = field(default_factory=list)
