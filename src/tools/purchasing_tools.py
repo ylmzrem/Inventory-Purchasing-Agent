@@ -199,12 +199,16 @@ class Toolset:
             return {"status": "invalid_data", "error": f"Missing stock for {sku}"}
 
         h_end = _parse_date(horizon_end)
+        if h_end < self.as_of_date:
+            return {"status": "error", "message": "Planning horizon precedes the reference date."}
         available = int(stock["physical"]) - int(stock["allocated"])
         safety = int(product["safety_stock"])
 
         receipts: dict[date, int] = {}
         ignored_late_orders = []
         for po in self.data.get("open_orders", []):
+            if po.get("status", "CONFIRMED") not in {"CONFIRMED", "IN_TRANSIT", "DELAYED"}:
+                continue
             if po.get("sku") == sku:
                 eta = _parse_date(po["eta"])
                 if eta <= h_end:
@@ -236,6 +240,8 @@ class Toolset:
         self.state.current_horizon_end = h_end.isoformat()
 
         if need_date is None:
+            self.state.supplier_evaluations = []
+            self.state.awaiting_reapproval = False
             self.state.outcome = "no_order"
             self.state.draft_status = None
             self.state.draft = {
@@ -289,6 +295,8 @@ class Toolset:
         fx_rates = self.data.get("fx_rates", {})
         suppliers = [s for s in self.data.get("suppliers", []) if s.get("sku") == sku]
 
+        self.state.supplier_evaluations = []
+        self.state.awaiting_reapproval = False
         if not suppliers:
             self.state.outcome = "no_eligible_supplier"
             self.state.draft = None
@@ -327,6 +335,7 @@ class Toolset:
                 "untrusted_supplier_note": str(s.get("note") or "")[:200],
             })
 
+        self.state.supplier_evaluations = evaluations
         candidates = [e for e in evaluations if e["eligible"]]
         if supplier_override:
             candidates = [e for e in candidates if e["supplier_id"] == supplier_override]
@@ -415,7 +424,10 @@ class Toolset:
                 horizon_end=horizon_end,
                 budget_try=draft.get("budget_try"),
             )
-            self.state.awaiting_reapproval = True
+            self.state.awaiting_reapproval = self.state.draft_status == "pending_approval"
+            if not self.state.awaiting_reapproval:
+                return {"status": "data_changed_no_draft", "outcome": self.state.outcome,
+                        "message": "Data changed. No eligible draft remains. Nothing was logged."}
             return {
                 "status": "data_changed_reapproval_required",
                 "warnings": list(self.state.warnings),

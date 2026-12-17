@@ -4,9 +4,7 @@ Every scenario is self-contained: it carries its own small dataset so that the
 expected numbers can be checked by hand from the `derivation` steps.
 All scenarios use as_of = 2026-12-01 (Tuesday). Weekends: Dec 5-6, 12-13, 19-20, 26-27.
 
-Ground truth status: PROVISIONAL until the calculation rules in
-docs/evaluation_plan.md are confirmed by the calculation-engine and supplier-tool
-owners. tests/test_scenarios.py cross-checks every number against an independent
+Ground truth follows the implementation contract in docs/evaluation_plan.md. tests/test_scenarios.py cross-checks every number against an independent
 reference calculator.
 """
 

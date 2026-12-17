@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from tests.scenarios.catalog import SCENARIOS  # noqa: E402
 
 
 def run(system_names: list[str], scenario_ids: list[str] | None = None, out_root: Path | None = None,
-        timestamp: str | None = None) -> dict:
+        timestamp: str | None = None, workers: int = 1) -> dict:
     scenarios = [s for s in SCENARIOS if not scenario_ids or s.id in scenario_ids]
     if scenario_ids and (unknown := set(scenario_ids) - {s.id for s in scenarios}):
         raise SystemExit(f"Unknown scenario id(s): {sorted(unknown)}")
@@ -46,10 +47,14 @@ def run(system_names: list[str], scenario_ids: list[str] | None = None, out_root
     runs: list[RunResult] = []
     for system in systems:
         scores[system.name] = []
-        for s in scenarios:
-            if not system.applies_to(s):
-                continue
-            result = system.run(s)
+        applicable = [s for s in scenarios if system.applies_to(s)]
+        # Only live scenarios are independent network-bound jobs. Preserve catalogue order.
+        if system.name == "agent" and workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(system.run, applicable))
+        else:
+            results = map(system.run, applicable)
+        for s, result in zip(applicable, results):
             runs.append(result)
             scores[system.name].append(score(s, result))
             mark = "✓" if scores[system.name][-1].task_success else "✗"
@@ -63,9 +68,11 @@ def run(system_names: list[str], scenario_ids: list[str] | None = None, out_root
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--systems", default="agent,baseline", help="comma separated: agent, baseline, reference")
+    parser.add_argument("--systems", default="agent,baseline", help="comma separated: agent, baseline, reference, scripted")
     parser.add_argument("--scenarios", default="", help="comma separated scenario ids (default: all)")
     parser.add_argument("--out", default="", help="output root directory (default tests/results)")
+    parser.add_argument("--workers", type=int, default=1, choices=range(1, 9),
+                        help="concurrent live scenarios (default 1)")
     parser.add_argument("--list", action="store_true", help="list scenarios and exit")
     args = parser.parse_args()
 
@@ -76,7 +83,9 @@ def main() -> None:
 
     result = run([x.strip() for x in args.systems.split(",") if x.strip()],
                  [x.strip() for x in args.scenarios.split(",") if x.strip()] or None,
-                 Path(args.out) if args.out else None)
+                 Path(args.out) if args.out else None, workers=args.workers)
+    if "scripted" in result["scores"]:
+        print("scripted uses predefined tool calls and does not measure live LLM performance.")
     for name, reason in result["skipped"].items():
         print(f"! skipped {name}: {reason}")
     for name, v in result["scores"].items():

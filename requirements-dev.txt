@@ -1,5 +1,2 @@
+-r requirements.txt
 pytest>=8
-streamlit>=1.40
-pandas>=2.0
-openai>=1.40.0
-pydantic>=2.0.0

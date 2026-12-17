@@ -116,7 +116,8 @@ class RunResult:
     latency_s: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
-    cost_usd: float = 0.0
+    cost_usd: float | None = 0.0
+    credits_cr: float | None = None
     tool_calls: list[str] = field(default_factory=list)
     error: str | None = None
     transcript: list[dict[str, str]] = field(default_factory=list)

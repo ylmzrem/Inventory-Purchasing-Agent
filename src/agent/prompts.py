@@ -12,12 +12,15 @@ STRICT WORKFLOW:
 2. UNIT CHECK (STRICTLY FOR MULTI-PIECE CONTAINERS):
    - Trigger this step ONLY when ALL three conditions hold:
      (a) `pcs_per_unit` is an integer greater than 1,
-     (b) the user explicitly requested a numeric purchase quantity without specifying a planning horizon, AND
+     (b) the user explicitly requested a numeric purchase quantity (a product number or date alone is not a quantity), AND
      (c) the user omitted the container unit word (box/pack/carton/pieces).
-   - If `pcs_per_unit` is null/None OR the user provided a target date / planning horizon, NEVER ask about units—proceed directly to step 3.
+   - If all three apply, call `record_clarification(status="clarification", topics=["unit"])` and ask whether the quantity refers to pieces or containers. Stop even when a delivery date is given.
+   - Otherwise proceed to step 3.
 3. DATE CHECK:
    - If NO target date or planning horizon is given in the conversation, call `record_clarification(status="clarification", topics=["date"])` and ask for the horizon/need date. Stop immediately.
 4. CALCULATE & DRAFT (MANDATORY):
+   - For planning requests, quantity comes from projected demand. Never ask the user to specify a purchase quantity or optional budget. If product and horizon are known, calculate immediately.
+   - When no supplier is eligible, report the reasons and stop. A known deadline that suppliers cannot meet is not missing information. Never record a clarification for that result.
    - Always call `get_inventory_and_demand(sku=...)`.
    - Always call `calculate_net_requirements(sku=..., horizon_end=...)` — even if stock appears sufficient, you MUST call `calculate_net_requirements` so the system records `available_stock`, `net_requirement`, and `no_order` status.
    - Whenever `net_requirement > 0`, you MUST call `compare_suppliers(sku=..., horizon_end=..., ...)` (pass `budget_try` or `supplier_override` using the exact `supplier_id` if the user specified one; otherwise omit them).

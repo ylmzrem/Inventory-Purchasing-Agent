@@ -152,3 +152,28 @@ def test_approval_phrase_detection() -> None:
     assert _has_explicit_user_approval("Evet, uygundur.") is True
     assert _has_explicit_user_approval("Yes, confirmed: the horizon is December 20.") is False
     assert _has_explicit_user_approval("I confirm the budget is 20000 TRY") is False
+
+def test_conditional_or_reported_approval_is_not_consent():
+    for phrase in ("I have not approved", "Approve if the price drops", "He said approved",
+                   "Onayla ama kaydetme", "Approved. Wait.", "Do you approve?"):
+        assert not _has_explicit_user_approval(phrase)
+    assert _has_explicit_user_approval("Taslağı onaylıyorum.")
+
+
+def test_cancelled_receipts_cannot_cover_demand():
+    data = _sample_data()
+    data["open_orders"] = [{"sku": "SKU-TEST", "eta": "2026-12-03", "qty": 100, "status": "CANCELLED"}]
+    state = AgentState(as_of="2026-12-01")
+    tools = Toolset(data, state.as_of, state)
+    assert tools.calculate_net_requirements("SKU-TEST", "2026-12-15")["net_requirement"] == 60
+
+
+def test_stock_recovery_cancels_obsolete_draft():
+    data = _sample_data()
+    state = AgentState(as_of="2026-12-01")
+    tools = Toolset(data, state.as_of, state)
+    tools.compare_suppliers("SKU-TEST", "2026-12-15")
+    data["stock"][0]["physical"] = 1000
+    assert tools.approve_draft(1)["status"] == "data_changed_no_draft"
+    assert state.outcome == "no_order"
+    assert not state.awaiting_reapproval and not state.requisitions
