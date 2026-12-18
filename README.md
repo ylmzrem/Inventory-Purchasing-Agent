@@ -41,7 +41,7 @@ This project implements a **Single-Agent LLM-based AI Assistant** designed to su
 #### 🧪 3. Eren KAYNAK (`2404010546`) — Testing Suite, Demo Interface & Technical Report
 * 📝 **20+ Edge-Case Scenarios:** Designs at least 20 test scenarios covering mid-horizon shortages, missing units, late open orders, currency/freight variations, withheld approvals, stale data, and prompt injections, paired with manually verified ground-truth results.
 * 📈 **Automated Evaluation Suite:** Builds the evaluation runner comparing Agent vs. Baseline across task success rate, calculation accuracy, latency, token cost, and safe stopping behavior.
-* 💻 **Interactive Demo UI:** Develops the live presentation interface (Streamlit / Chainlit) displaying chat interactions, tool calls, and approval summaries.
+* 💻 **Interactive Demo UI:** Develops the live presentation interface (Streamlit) displaying chat interactions, tool calls, and approval summaries.
 * 📄 **Technical Report & Docs:** Compiles the final technical report, setup guides, and evaluation tables.
 
 ---
@@ -73,7 +73,7 @@ inventory-purchasing-agent/
 │   └── 🐍 baseline.py      # Rule-based deterministic baseline for benchmarking
 ├── 📁 tests/               # 20+ test scenarios, ground-truth calculations & evaluation runner
 ├── 📁 docs/                # Architecture/workflow diagrams & technical report
-├── 🖥️ app.py               # Interactive demo UI (Streamlit / Chainlit)
+├── 🖥️ app.py               # Interactive demo UI (Streamlit)
 ├── 🔑 .env.example         # Environment variable template (API keys)
 ├── 📦 requirements.txt     # Python dependencies
 └── 📘 README.md            # Project documentation
@@ -83,56 +83,24 @@ inventory-purchasing-agent/
 
 ## 5. 🚀 Setup & Installation
 
-### 📌 Prerequisites
-* 🐍 Python 3.10 or higher
-* 🌿 Git
-* 🔑 An LLM API Key (e.g., OpenAI or Google Gemini)
+Use Python 3.12 for the tested configuration. From the repository root, create a virtual environment and activate it before installing dependencies.
 
-### 🛠️ Step-by-Step Installation
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+python -m streamlit run app.py
+```
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/ylmzrem/inventory-purchasing-agent.git
-   cd inventory-purchasing-agent
-   ```
+The demo uses the included scenario catalogue. No database setup is needed. Select **Form ile planla** for offline operation. For live chat, copy `.env.example` to `.env` and set **one** server-side key. The provider order is Evren, Groq, OpenAI. Restart Streamlit and choose **Yapay zekâ ile sohbet**. Live requests send the conversation and synthetic tool results to the provider and may consume credits.
 
-2. **Create and activate a virtual environment:**
-   ```bash
-   python -m venv venv
-   # On Windows:
-   venv\Scripts\activate
-   # On macOS/Linux:
-   source venv/bin/activate
-   ```
+```bash
+python -m pytest -q
+python tests/run_evaluation.py --systems scripted,baseline,reference
+python tests/run_evaluation.py --systems agent,baseline --workers 4
+```
 
-3. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. **Configure environment variables:**
-   Copy `.env.example` to `.env` and add your API key:
-   ```bash
-   cp .env.example .env
-   ```
-
-5. **Generate synthetic data (if not already present):**
-   ```bash
-   python data/generate_data.py
-   ```
-
-6. **Run the live demo application:**
-   ```bash
-   streamlit run app.py
-   ```
-
-7. **Run the evaluation test suite (Agent vs. Baseline):**
-   ```bash
-   python tests/run_evaluation.py
-   ```
-
----
----
+Scripted runs exercise real Python tools with predetermined model actions. Only the live agent evaluates language understanding. See the [technical report](docs/technical_report.md), [measured results](docs/evaluation_results.md) and [evaluation plan](docs/evaluation_plan.md).
 
 # 📦🤖 Stok ve Satın Alma Destek Asistanı (Grup 6)
 
@@ -177,7 +145,7 @@ Bu proje; tek bir işletme ve tek bir depo için stok yönetimi ve satın alma s
 #### 🧪 3. Eren KAYNAK (`2404010546`) — Test Süiti, Demo Arayüzü ve Teknik Rapor
 * 📝 **20+ Uç Durum Test Senaryosu:** Ara dönem stok bitmesi, eksik birim, geç açık sipariş, kur/nakliye farkları, onay reddi, onay öncesi veri değişimi ve prompt injection durumlarını kapsayan en az 20 senaryoyu ve elle doğrulanmış beklenen sonuçlarını hazırlar.
 * 📈 **Otomatik Değerlendirme Paketi:** Agent ve Baseline sistemlerini görev başarı oranı, hesaplama doğruluğu, yanıt süresi, model maliyeti ve doğru durma davranışı açısından kıyaslayan test scriptini yazar.
-* 💻 **Canlı Demo Arayüzü:** Sohbet akışını, arka plandaki araç çağrılarını ve onay özetlerini görselleştiren canlı sunum arayüzünü (Streamlit / Chainlit) geliştirir.
+* 💻 **Canlı Demo Arayüzü:** Sohbet akışını, arka plandaki araç çağrılarını ve onay özetlerini görselleştiren canlı sunum arayüzünü (Streamlit) geliştirir.
 * 📄 **Teknik Rapor ve Dokümantasyon:** Nihai teknik raporu, kurulum kılavuzlarını ve test karşılaştırma tablolarını derler.
 
 ---
@@ -209,7 +177,7 @@ inventory-purchasing-agent/
 │   └── 🐍 baseline.py      # Kıyaslama (benchmark) için kural tabanlı baseline scripti
 ├── 📁 tests/               # 20+ test senaryosu, elle doğrulanmış sonuçlar ve değerlendirme scripti
 ├── 📁 docs/                # Mimari/iş akışı diyagramları ve kısa teknik rapor
-├── 🖥️ app.py               # Canlı demo arayüzü (Streamlit / Chainlit)
+├── 🖥️ app.py               # Canlı demo arayüzü (Streamlit)
 ├── 🔑 .env.example         # Ortam değişkenleri şablonu (API anahtarları)
 ├── 📦 requirements.txt     # Gerekli Python kütüphaneleri
 └── 📘 README.md            # Proje dokümantasyonu
@@ -219,50 +187,39 @@ inventory-purchasing-agent/
 
 ## 5. 🚀 Kurulum ve Çalıştırma
 
-### 📌 Gereksinimler
-* 🐍 Python 3.10 veya üzeri
-* 🌿 Git
-* 🔑 LLM API Anahtarı (OpenAI veya Google Gemini vb.)
+Python 3.12 ile doğrulandı. Depo kökünde çalıştırın.
 
-### 🛠️ Adım Adım Kurulum
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+python -m streamlit run app.py
+```
 
-1. **Depoyu bilgisayarınıza klonlayın:**
-   ```bash
-   git clone https://github.com/ylmzrem/inventory-purchasing-agent.git
-   cd inventory-purchasing-agent
-   ```
+**Form ile planla** doğrudan 24 örnek veri setiyle çalışır. Ek veritabanı kurulumuna gerek yoktur. Uygulamayı tek başına kurmak için `requirements.txt` yeterlidir.
 
-2. **Sanal ortam (virtual environment) oluşturun ve aktif edin:**
-   ```bash
-   python -m venv venv
-   # Windows için:
-   venv\Scripts\activate
-   # macOS/Linux için:
-   source venv/bin/activate
-   ```
+**Yapay zekâ ile sohbet** için `.env.example` dosyasını `.env` adıyla kopyalayıp yalnızca bir anahtar tanımlayın. Öncelik sırası `EVREN_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY` şeklindedir. Evren için varsayılan model `qwen3.8-flash-next` olup `EVREN_MODEL` ile değiştirilebilir. Uygulamayı yeniden başlatın. Sohbet ve sentetik araç çıktıları sağlayıcıya gönderilir ve kredi tüketebilir. Anahtarı Git'e eklemeyin.
 
-3. **Gerekli kütüphaneleri yükleyin:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+### Sunum akışı
 
-4. **Ortam değişkenlerini ayarlayın:**
-   `.env.example` dosyasını `.env` olarak kopyalayın ve API anahtarınızı ekleyin:
-   ```bash
-   cp .env.example .env
-   ```
+Sol menüden **Sunum modu** seçeneğini açın. Bu ayar, taslağı ve sohbeti koruyarak teknik sekmeleri gizler. Hızlı örnekler ile satın alma planına, geç teslimata veya fiyat değişikliğine geçebilirsiniz. **Form ile planla** çevrimdışı çalışır. **Yapay zekâ ile sohbet** modunda Türkçe örneği tek düğmeyle gönderebilirsiniz. Mod veya senaryo değişikliği oturumu temizler.
 
-5. **Sentetik veri setini oluşturun (mevcut değilse):**
-   ```bash
-   python data/generate_data.py
-   ```
+Sunum modunu kapattığınızda **Değerlendirme** sekmesinden test çalıştırabilir ve CSV indirebilirsiniz. Arayüzde üretilen rapor yalnızca oturum belleğinde kalır. Kalıcı raporlar için aşağıdaki komut satırı koşucusunu kullanın.
 
-6. **Canlı demo uygulamasını başlatın:**
-   ```bash
-   streamlit run app.py
-   ```
+1. S02 ile başlayın. **İhtiyacı hesapla ve taslak hazırla** düğmesi 150 adetlik SUP-A önerisini ve 6.725 TL toplamı gösterir. Tedarikçi tablosunda diğer seçeneklerin teslim tarihlerini inceleyin.
+2. S20'ye geçip planı oluşturun. **S20 fiyat değişikliğini uygula** düğmesine ve ardından v1 onayına basın. Kayıt sayısı sıfırda kalır. 6.950 TL tutarındaki v2 için yeni onay gerekir.
+3. v2'yi onaylayın. Tek test kaydını ve araç izini gösterin. Sıfırlama, senaryo veya mod değişikliği oturumdaki test kayıtlarını temizler. Fiziksel stok değişmez.
+4. Canlı sohbet için S02'de “BRG-6204 için 29 Aralık 2026 tarihine kadar satın alma taslağı hazırla” yazın. Onay öncesinde miktarı, teslim tarihini ve toplamı kontrol edin.
 
-7. **Değerlendirme ve test paketini çalıştırın (Agent vs. Baseline):**
-   ```bash
-   python tests/run_evaluation.py
-   ```
+### Test ve ölçüm
+
+```bash
+python -m pytest -q
+python tests/run_evaluation.py --systems scripted,baseline,reference
+python tests/run_evaluation.py --systems agent --scenarios S02,S20
+python tests/run_evaluation.py --systems agent,baseline --workers 4
+```
+
+Canlı araç seçimi testleri anahtarın kabuk ortamında tanımlı olmasını gerektirir. Koşucu ve uygulama ayrıca `.env` dosyasını okur. Koşucu sonuçları `tests/results/<zaman>/` altında Markdown, CSV ve JSON olarak üretir. JSON, konuşma dökümlerini içerir. Anahtarsız çalışmada canlı sistem atlanır.
+
+[Teknik rapor](docs/technical_report.md) · [Ölçüm tabloları](docs/evaluation_results.md) · [Değerlendirme planı](docs/evaluation_plan.md) · [Mimari](docs/architecture.md) · [Veri sözlüğü](docs/data_dictionary.md)

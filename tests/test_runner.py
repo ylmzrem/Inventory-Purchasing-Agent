@@ -17,10 +17,13 @@ def test_reference_system_scores_100_percent(tmp_path):
     assert json.loads((tmp_path / "t" / "runs.json").read_text(encoding="utf-8"))["summary"][0]["task_success_%"] == 100.0
 
 
-def test_missing_systems_are_skipped_not_crashed(tmp_path):
+def test_missing_systems_are_skipped_not_crashed(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVREN_API_KEY", "")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     result = run(["agent", "baseline"], ["S01"], out_root=tmp_path, timestamp="t")
-    # src/agent and src/baseline do not exist yet on this branch
-    assert set(result["skipped"]) <= {"agent", "baseline"}
+    assert set(result["skipped"]) == {"agent"}
+    assert result["scores"]["baseline"][0].task_success
 
 
 class FakeAgent:

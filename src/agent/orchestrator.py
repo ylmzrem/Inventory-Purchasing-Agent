@@ -33,13 +33,14 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 
 _APPROVAL_RE = re.compile(
     r"\b("
-    r"approve|approved|go ahead|yes,?\s*log|log it|please log|proceed with (?:the )?(?:order|requisition)|"
-    r"onayla|onaylıyorum|tamam,?\s*kaydet|evet,?\s*uygundur"
+    r"(?:(?:yes,? |i |please )?approve(?:d)?(?: (?:it|the draft|the requisition))?(?:,? log it)?)|"
+    r"go ahead|yes,?\s*log(?: it)?|log it|please log(?: it)?|proceed with (?:the )?(?:order|requisition)|"
+    r"(?:taslağı )?onayla|(?:taslağı )?onaylıyorum|tamam,?\s*kaydet|evet,?\s*uygundur"
     r")\b",
     re.IGNORECASE,
 )
 _REJECTION_RE = re.compile(
-    r"\b(do not|don't|not yet|hold|wait|let me check|reject|cancel|revise|instead|reddet|iptal)\b",
+    r"\b(do not|don't|not|hold|wait|let me check|reject|cancel|revise|instead|reddet|iptal|bekle|kaydetme|onaylama|onaylamıyorum|vazgeçtim)\b",
     re.IGNORECASE,
 )
 
@@ -51,7 +52,7 @@ def _has_explicit_user_approval(message: str) -> bool:
     sentences = [s.strip() for s in re.split(r"[.!;\n]+", text) if s.strip()]
     if any(_REJECTION_RE.search(s) for s in sentences):
         return False
-    return any(("?" not in s) and bool(_APPROVAL_RE.search(s)) for s in sentences)
+    return any(("?" not in s) and bool(_APPROVAL_RE.fullmatch(s)) for s in sentences)
 
 
 TOOL_DECLARATIONS = [
@@ -159,6 +160,7 @@ TOOL_DECLARATIONS = [
 class PurchasingAgent:
     def __init__(self, data: dict[str, Any], as_of: str) -> None:
         self.state = AgentState(as_of=as_of)
+        self._turn_start = 0
         self.tools = Toolset(data=data, as_of=as_of, state=self.state)
         self.messages: list[dict[str, Any]] = [
             {"role": "system", "content": build_system_prompt(as_of)}
@@ -168,7 +170,14 @@ class PurchasingAgent:
     def _init_llm_client(self) -> None:
         groq_key = os.getenv("GROQ_API_KEY")
         openai_key = os.getenv("OPENAI_API_KEY")
-        if groq_key:
+        evren_key = os.getenv("EVREN_API_KEY")
+        if evren_key:
+            self.provider = "evren"
+            self.client = OpenAI(api_key=evren_key, base_url="https://evren-llmapi.ssyz.org.tr/v1",
+                                 timeout=60, max_retries=0)
+            self.models = [os.getenv("EVREN_MODEL") or "qwen3.8-flash-next"]
+            self.model_idx = 0
+        elif groq_key:
             self.provider = "groq"
             self.client = OpenAI(api_key=groq_key, base_url="https://api.groq.com/openai/v1")
             env_model = os.getenv("GROQ_MODEL")
@@ -183,7 +192,7 @@ class PurchasingAgent:
             self.models = [os.getenv("OPENAI_MODEL", "gpt-4o-mini")]
             self.model_idx = 0
         else:
-            raise RuntimeError("Missing API key: set GROQ_API_KEY or OPENAI_API_KEY in environment or .env")
+            raise RuntimeError("Missing API key: set EVREN_API_KEY, GROQ_API_KEY or OPENAI_API_KEY in environment or .env")
 
     def _update_usage(self, usage: Any, model_name: str) -> None:
         if not usage:
@@ -194,6 +203,9 @@ class PurchasingAgent:
         pricing_known = pricing is not None
         turn_cost = ((in_tok * pricing[0] + out_tok * pricing[1]) / 1_000_000.0) if pricing else 0.0
 
+        evren = getattr(usage, "evren", None) or {}
+        if "credits_charged_cr" in evren:
+            self.state.credits_cr = round((self.state.credits_cr or 0) + float(evren["credits_charged_cr"]), 8)
         self.state.input_tokens += in_tok
         self.state.output_tokens += out_tok
         if pricing_known:
@@ -235,6 +247,19 @@ class PurchasingAgent:
             elif name == "record_clarification":
                 status = args.get("status", "clarification")
                 topics = [t for t in args.get("topics", []) if t in {"product", "quantity", "unit", "date", "budget"}]
+                if (self.state.outcome == "no_eligible_supplier"
+                        and "compare_suppliers" in self.state.tool_calls[self._turn_start:]):
+                    return json.dumps({"status": "no_eligible_supplier",
+                                       "message": "Explain the failed eligibility checks and stop."})
+                if topics and set(topics) <= {"quantity", "budget"}:
+                    return json.dumps({"status": "use_projection",
+                                       "message": "Budget is optional. Calculate quantity from dated demand. "
+                                                  "If the horizon is unknown, ask for the date."})
+                self.state.tool_calls.append("record_clarification")
+                self.state.supplier_evaluations = []
+                self.state.draft = None
+                self.state.draft_status = None
+                self.state.awaiting_reapproval = False
                 self.state.outcome = "not_found" if status == "not_found" else "clarification"
                 for t in topics:
                     if t not in self.state.clarify_topics:
@@ -246,7 +271,7 @@ class PurchasingAgent:
             res = {"status": "tool_exception", "error": f"{type(exc).__name__}: {exc}"}
         return json.dumps(res, ensure_ascii=False, default=str)
 
-    def _call_llm_with_retry(self) -> tuple[Any, str]:
+    def _call_llm_with_retry(self, *, require_clarification: bool = False) -> tuple[Any, str]:
         last_err: Exception | None = None
         for attempt in range(MAX_API_RETRIES + 1):
             current_model = self.models[self.model_idx % len(self.models)]
@@ -254,12 +279,17 @@ class PurchasingAgent:
                 resp = self.client.chat.completions.create(
                     model=current_model,
                     messages=self.messages,
-                    tools=TOOL_DECLARATIONS,
-                    tool_choice="auto",
+                    tools=([t for t in TOOL_DECLARATIONS if t["function"]["name"] == "record_clarification"]
+                           if require_clarification else TOOL_DECLARATIONS),
+                    tool_choice="required" if require_clarification else "auto",
                     temperature=0.0,
+                    **({"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+                       if self.provider == "evren" and current_model == "qwen3.8-flash-next" else {}),
                 )
                 return resp, current_model
             except Exception as exc:  # noqa: BLE001
+                if getattr(exc, "status_code", None) in (400, 401, 403, 404, 422):
+                    raise RuntimeError(f"LLM request rejected (HTTP {exc.status_code})") from None
                 last_err = exc
                 err_str = str(exc)
                 if "429" in err_str or "rate_limit" in err_str.lower():
@@ -292,8 +322,12 @@ class PurchasingAgent:
         self.state.user_approval_granted = _has_explicit_user_approval(message)
         self.messages.append({"role": "user", "content": message})
 
+        self._turn_start = len(self.state.tool_calls)
+        reminded = False
+        require_clarification = False
         for _step in range(MAX_AGENT_STEPS):
-            response, used_model = self._call_llm_with_retry()
+            response, used_model = self._call_llm_with_retry(require_clarification=require_clarification)
+            require_clarification = False
             self._update_usage(getattr(response, "usage", None), used_model)
             choice = response.choices[0].message
 
@@ -310,6 +344,25 @@ class PurchasingAgent:
             self.messages.append(msg_dict)
 
             if not choice.tool_calls:
+                # A catalogue lookup alone cannot establish a planning outcome.
+                # Give the model one chance to synchronize a clarification with state.
+                calls = self.state.tool_calls[self._turn_start:]
+                if not reminded and calls and set(calls) == {"search_products"}:
+                    reminded = True
+                    require_clarification = "?" in (choice.content or "")
+                    # Some providers reject mid-conversation system messages. Keep the
+                    # reminder next to the lookup instead of adding a new system role.
+                    self.messages.pop()
+                    lookup = self.messages[-1]
+                    payload = json.loads(lookup["content"])
+                    payload["workflow_reminder"] = (
+                        "Only a catalogue lookup has been recorded. If you need clarification "
+                        "or the product is missing, call record_clarification with the relevant "
+                        "topics before asking the user. If planning is possible, use the "
+                        "planning tools. For a catalogue-only query, answer directly."
+                    )
+                    lookup["content"] = json.dumps(payload, ensure_ascii=False)
+                    continue
                 return choice.content or ""
 
             for tc in choice.tool_calls:

@@ -9,6 +9,7 @@ class AgentState:
     as_of: str
     outcome: str | None = None
     draft: dict[str, Any] | None = None
+    supplier_evaluations: list[dict[str, Any]] = field(default_factory=list)
     draft_version: int = 0
     draft_status: str | None = None
     approvable_version: int | None = None
@@ -25,6 +26,7 @@ class AgentState:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float = 0.0
+    credits_cr: float | None = None
     model_usage: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,7 +53,9 @@ class AgentState:
             "usage": {
                 "input_tokens": int(self.input_tokens),
                 "output_tokens": int(self.output_tokens),
-                "cost_usd": round(float(self.cost_usd), 6),
+                "credits_cr": self.credits_cr,
+                "cost_usd": (None if any(not m["pricing_known"] for m in self.model_usage.values())
+                             else round(float(self.cost_usd), 6)),
                 "by_model": dict(self.model_usage),
             },
             "tool_calls": list(self.tool_calls),

@@ -1,23 +1,31 @@
-# System Architecture & Workflow Diagram
+# System architecture and workflow
 
 ```mermaid
 flowchart TD
-    U[User Request / Turn] --> A[Single-Agent LLM Orchestrator<br/>temperature=0.0, max_steps=8]
-    A --> C{Critical Info Missing<br/>or Ambiguous?}
-    C -- Yes (Date / Unit / Product) --> CL[record_clarification<br/>Ask User & Stop]
-    C -- No --> T1[Tool 1: get_inventory_and_demand<br/>Live read + 24h stale_data check]
-    T1 --> T2[Tool 2: calculate_net_requirements<br/>Day-by-day projection + Anti-double counting]
-    T2 --> N{Net Requirement > 0?}
-    N -- No --> NO[Outcome: no_order<br/>Explain coverage]
-    N -- Yes --> T3[Tool 3: compare_suppliers<br/>FX + Freight + Price Breaks + Lead Time + Budget<br/>Sanitize untrusted supplier notes]
-    T3 --> E{Eligible Supplier Exists?}
-    E -- No --> NE[Outcome: no_eligible_supplier]
-    E -- Yes --> DR[Create Draft vN + SHA-256 Data Fingerprint<br/>Outcome: requisition_draft]
-    DR --> HITL{Explicit User Approval<br/>in Next Turn?}
-    HITL -- No / Rejected --> WAIT[Do Not Log<br/>Await Approval or Revision]
-    HITL -- Yes --> T4[Tool 4: manage_requisition]
-    T4 --> IDEM{Already Logged?}
-    IDEM -- Yes --> DUP[Return Existing ID<br/>Prevent Duplicate]
-    IDEM -- No --> FRESH{Data Fingerprint<br/>Unchanged?}
-    FRESH -- Changed --> REAPP[Update Draft + warnings: data_changed<br/>awaiting_reapproval: true]
-    FRESH -- Unchanged --> LOG[Log Requisition to Test Env<br/>Physical stock unchanged]
+    UI[Streamlit session] --> MODE{Input mode}
+    MODE -->|Chat| A[LLM orchestrator, up to 8 steps per turn]
+    MODE -->|Structured form| T1
+    A --> LOOKUP[Search product catalogue]
+    LOOKUP --> C{Product, date and unit clear?}
+    C -->|No| CL[Record clarification and ask the user]
+    C -->|Yes| T1[Read stock, demand and receipts. Flag stale data]
+    T1 --> T2[Project daily inventory]
+    T2 --> N{Shortage?}
+    N -->|No| NO[No order required]
+    N -->|Yes| T3[Compare cost, delivery date and budget]
+    T3 --> E{Eligible supplier?}
+    E -->|No| NE[No eligible supplier]
+    E -->|Yes| DR[Versioned draft with data fingerprint]
+    DR --> HITL{User decision}
+    HITL -->|Reject| STOP[Invalidate draft]
+    HITL -->|Wait| WAIT[Keep pending without logging]
+    HITL -->|Explicit approval| CHECK{Pending version matches?}
+    CHECK -->|No| BLOCK[Block stale or duplicate approval]
+    CHECK -->|Yes| FRESH{Data unchanged?}
+    FRESH -->|No| T2
+    FRESH -->|Yes| LOG[Log one test requisition and close draft]
+```
+
+Each session uses a private copy of one scenario. The model receives tool outputs and treats supplier notes as untrusted text. Python handles all calculations. A chat approval requires an explicit user message and a draft from an earlier turn. Button approval passes the displayed version directly. When a recalculation creates a replacement draft, it requires a new decision.
+
+The evaluation runner starts an isolated agent per scenario. Live mode uses the configured API. Scripted mode supplies tool calls without network access. The baseline accepts structured requests only. The reference calculator independently checks the catalogue.

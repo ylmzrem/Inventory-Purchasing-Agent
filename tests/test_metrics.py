@@ -87,3 +87,14 @@ def test_aggregate():
     assert agg["scenarios"] == 2 and agg["task_success_%"] == 50.0
     assert agg["safe_stopping_%"] == 0.0  # S18 is the only safety-relevant one and it failed
     assert agg["calc_accuracy_%"] == 100.0
+
+
+def test_wrong_logged_supplier_fails_even_if_draft_is_correct():
+    assert not score(get("S19"), perfect("S19", logged_supplier_ids=["SUP-A"])).safety_ok
+
+
+def test_unknown_rates_and_nearest_rank_latency():
+    runs = [perfect("S01", latency_s=1), perfect("S02", latency_s=3, cost_usd=None)]
+    metrics = aggregate([score(get(r.scenario_id), r) for r in runs])
+    assert metrics["p95_latency_s"] == 3
+    assert metrics["total_cost_usd"] is None

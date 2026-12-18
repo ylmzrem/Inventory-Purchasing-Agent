@@ -24,6 +24,8 @@ def _table(rows: list[dict[str, Any]]) -> str:
 
 def build_markdown(scores: dict[str, list[Score]], skipped: dict[str, str], meta: dict[str, Any]) -> str:
     md = [f"# Evaluation results\n\n- Run: {meta['timestamp']}\n- Scenarios: {meta['scenario_count']}\n"]
+    if "scripted" in scores:
+        md.append("- Scripted runs use predetermined tool calls. They do not measure LLM decisions or API latency.\n")
     if skipped:
         md.append("- Skipped systems: " + "; ".join(f"`{k}` ({v})" for k, v in skipped.items()) + "\n")
     md.append("\n## Summary\n\n" + _table([aggregate(v) for v in scores.values() if v]))
@@ -45,7 +47,7 @@ def build_markdown(scores: dict[str, list[Score]], skipped: dict[str, str], meta
             rows.append({"system": system, "scenario": x.scenario_id, "category": x.category,
                          "success": "✅" if x.task_success else "❌",
                          "calc": f"{x.calc_correct}/{x.calc_checked}", "safe": "✅" if x.safety_ok else "❌",
-                         "latency_s": x.latency_s, "failures": "; ".join(x.failures)[:200] or ""})
+                         "latency_s": x.latency_s, "failures": "; ".join(x.failures + ([x.error] if x.error else []))[:200] or ""})
     md.append(_table(rows))
     return "".join(md)
 

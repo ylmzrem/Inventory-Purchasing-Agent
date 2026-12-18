@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import os
 import time
 import traceback
 from typing import Any, Protocol
@@ -100,6 +101,11 @@ class AgentSystem:
 
     def __init__(self) -> None:
         try:
+            from dotenv import load_dotenv
+
+            load_dotenv(override=False)
+            if not (os.getenv("EVREN_API_KEY") or os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")):
+                raise SystemUnavailable("Set EVREN_API_KEY, GROQ_API_KEY or OPENAI_API_KEY for live evaluation")
             self._create = importlib.import_module("src.agent").create_agent
         except (ImportError, AttributeError) as exc:
             raise SystemUnavailable(f"src.agent.create_agent not available ({exc})") from exc
@@ -131,7 +137,10 @@ class AgentSystem:
             result.asked_reapproval = bool(state.get("awaiting_reapproval"))
             result.input_tokens = int(usage.get("input_tokens", 0))
             result.output_tokens = int(usage.get("output_tokens", 0))
-            result.cost_usd = float(usage.get("cost_usd", 0.0))
+            result.credits_cr = usage.get("credits_cr")
+            models = usage.get("by_model") or {}
+            result.cost_usd = (None if any(not m.get("pricing_known", True) for m in models.values())
+                               else float(usage.get("cost_usd", 0.0)))
             result.tool_calls = list(state.get("tool_calls") or [])
         except Exception as exc:  # noqa: BLE001
             result.error = f"{type(exc).__name__}: {exc}"
@@ -140,4 +149,10 @@ class AgentSystem:
         return result
 
 
-REGISTRY = {"reference": ReferenceSystem, "baseline": BaselineSystem, "agent": AgentSystem}
+def scripted_system() -> System:
+    from .scripted import ScriptedSystem
+
+    return ScriptedSystem()
+
+
+REGISTRY = {"scripted": scripted_system, "reference": ReferenceSystem, "baseline": BaselineSystem, "agent": AgentSystem}

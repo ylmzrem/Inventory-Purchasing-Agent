@@ -85,6 +85,8 @@ def project(data: dict[str, Any], sku: str, as_of: date, horizon_end: date) -> d
 
     receipts: dict[date, int] = {}
     for po in data["open_orders"]:
+        if po.get("status", "CONFIRMED") not in ("CONFIRMED", "IN_TRANSIT", "DELAYED"):
+            continue
         if po["sku"] == sku and _d(po["eta"]) <= horizon_end:
             day = max(_d(po["eta"]), as_of)
             receipts[day] = receipts.get(day, 0) + int(po["qty"])
